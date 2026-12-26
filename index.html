@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FisioCasa</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FisioCasa">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--tx:#111;--sub:#6e6e73;--line:#e3e3e8;--ac:#0a7d72;--ok:#248a3d;--no:#d70015;--warn:#b25000}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--tx:#fff;--sub:#98989f;--line:#333336;--ac:#40c8b8;--ok:#30d158;--no:#ff453a;--warn:#ff9f0a}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{font:17px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 90px)}
+h1{font-size:32px;margin-bottom:12px}h2{font-size:13px;color:var(--sub);text-transform:uppercase;margin:20px 4px 6px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sub{color:var(--sub);font-size:14px}.ok{color:var(--ok)}.no{color:var(--no)}.warn{color:var(--warn)}
+button,.btn{font:inherit;font-size:15px;border:0;border-radius:10px;padding:10px 14px;background:var(--line);color:var(--tx);text-decoration:none;text-align:center;display:inline-block;transition:transform .1s}
+button:active,.btn:active{transform:scale(.96)}
+.primary{background:var(--ac);color:var(--card);font-weight:600}.full{width:100%;margin-top:10px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.acts>*{flex:1}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 0 env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;font-size:11px;color:var(--sub);padding:4px}nav button b{display:block;font-size:21px}nav .on{color:var(--ac)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal button{padding:6px 0;background:none;min-height:46px;line-height:1.1}
+.cal .sel{background:var(--line)}.cal .today{color:var(--ac);font-weight:700}
+.cal .pay{border:2px solid var(--warn)}.cal small{display:block;font-size:10px;color:var(--sub)}
+.dots{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}.dots i{width:14px;height:14px;border-radius:50%;background:var(--line)}
+.dots .r{background:var(--ok)}.dots .f{background:var(--no)}
+.big{font-size:30px;font-weight:700}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ac)}
+dialog{border:0;border-radius:18px;padding:18px;width:min(94vw,440px);max-height:88vh;background:var(--card);color:var(--tx)}
+dialog::backdrop{background:#0008}
+label{display:block;font-size:14px;color:var(--sub);margin-top:10px}
+input,select,textarea{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);margin-top:3px}
+.days{display:flex;gap:4px;margin-top:4px}.days label{flex:1;text-align:center;margin:0;font-size:11px}.days input{width:20px;height:20px}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<dialog id="dlg"></dialog>
+<script>
+const KEY='fisiocasa';
+let db={patients:[],sessions:[],paid:{}};
+try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert('Não foi possível salvar. Verifique o espaço do iPhone.')}};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const pad=n=>String(n).padStart(2,'0');
+const iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today=()=>iso(new Date());
+const money=v=>(v/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const cents=s=>{s=String(s).replace(/[^\d,.]/g,'');if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');return Math.round(parseFloat(s)*100)||0};
+const br=d=>d.split('-').reverse().join('/');
+let tab='hoje',month=today().slice(0,7),day=today(),openId=null;
+const mName=m=>{const [y,n]=m.split('-');const s=new Date(y,n-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});return s[0].toUpperCase()+s.slice(1)};
+const lastDay=m=>{const [y,n]=m.split('-');return new Date(y,n,0).getDate()};
+const P=id=>db.patients.find(p=>p.id===id);
+const sorted=a=>a.sort((x,y)=>(x.date+x.time).localeCompare(y.date+y.time));
+const inMonth=(m,pid)=>sorted(db.sessions.filter(s=>s.date.startsWith(m)&&(!pid||s.pid===pid)));
+const billable=s=>s.status==='r'||(s.status==='f'&&s.charge);
+function stats(m,pid){
+ const a=inMonth(m,pid),sum=l=>l.reduce((t,s)=>t+s.value,0);
+ const due=sum(a.filter(billable)),paid=db.paid[m+'|'+pid]||0;
+ return{a,total:a.length,r:a.filter(s=>s.status==='r').length,f:a.filter(s=>s.status==='f').length,
+  p:a.filter(s=>s.status==='a').length,due,paid,open:Math.max(0,due-paid),forecast:due+sum(a.filter(s=>s.status==='a'))}
+}
+function totals(m){
+ return db.patients.reduce((t,p)=>{const s=stats(m,p.id);for(const k of ['total','r','f','p','due','paid','open','forecast'])t[k]=(t[k]||0)+s[k];return t},{total:0,r:0,f:0,p:0,due:0,paid:0,open:0,forecast:0})
+}
+const phone=p=>{let n=(p.phone||'').replace(/\D/g,'');return n.length<=11?'55'+n:n};
+const wa=(p,t)=>`https://wa.me/${phone(p)}${t?'?text='+encodeURIComponent(t):''}`;
+const links=p=>(p.phone?`<a class="btn" href="${wa(p)}" target="_blank">WhatsApp</a>`:'')+(p.address?`<a class="btn" href="https://maps.apple.com/?daddr=${encodeURIComponent(p.address)}" target="_blank">Rota</a>`:'');
+const LABEL={a:'Agendada',r:'<span class="ok">Realizada</span>',f:'<span class="no">Não realizada</span>'};
+
+function sCard(s,showDate){
+ const p=P(s.pid);
+ return `<div class="card"><div class="row" data-a="editS" data-id="${s.id}"><div><b>${esc(p.name)}</b><div class="sub">${showDate?br(s.date)+' · ':''}${s.time||'sem horário'} · ${money(s.value)}</div></div><div class="sub">${LABEL[s.status]}${s.status==='f'&&s.charge?' (cobrar)':''} ›</div></div>
+ ${s.status==='a'?`<div class="acts"><button class="primary" data-a="done" data-id="${s.id}">✓ Realizada</button><button data-a="miss" data-id="${s.id}">✕ Não foi</button></div>`:''}
+ ${s.date===today()?`<div class="acts">${links(p)}</div>`:''}</div>`
+}
+const monthBar=()=>`<div class="row card"><button data-a="month" data-d="-1">‹</button><b>${mName(month)}</b><button data-a="month" data-d="1">›</button></div>`;
+const empty=t=>`<div class="card sub">${t}</div>`;
+
+const views={
+hoje(){
+ const d=sorted(db.sessions.filter(s=>s.date===today()));
+ const late=sorted(db.sessions.filter(s=>s.date<today()&&s.status==='a'));
+ const end=today().slice(8)==lastDay(today().slice(0,7));
+ return `<h1>Hoje</h1><div class="sub">${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'})}</div>
+ ${end?`<div class="card warn" data-a="tab" data-t="fin">💰 Hoje é dia de pagamento. Ver quem falta pagar ›</div>`:''}
+ <h2>Atendimentos</h2>${d.map(s=>sCard(s)).join('')||empty(db.patients.length?'Nenhum atendimento hoje.':'Comece cadastrando uma paciente na aba Pacientes.')}
+ ${late.length?`<h2>Falta marcar (${late.length})</h2>`+late.map(s=>sCard(s,true)).join(''):''}
+ <button class="primary full" data-a="newS" data-date="${today()}">+ Nova sessão</button>`
+},
+cal(){
+ if(!day.startsWith(month))day=month+'-01';
+ const [y,n]=month.split('-'),first=new Date(y,n-1,1).getDay(),last=lastDay(month);
+ let g=['D','S','T','Q','Q','S','S'].map(x=>`<span class="sub">${x}</span>`).join('')+'<span></span>'.repeat(first);
+ for(let i=1;i<=last;i++){const d=month+'-'+pad(i),c=db.sessions.filter(s=>s.date===d).length;
+  g+=`<button class="${d===day?'sel ':''}${d===today()?'today ':''}${i===last?'pay':''}" data-a="day" data-d="${d}">${i}<small>${i===last?'💰':''}${c?'●'+c:'&nbsp;'}</small></button>`}
+ const d=sorted(db.sessions.filter(s=>s.date===day));
+ return `<h1>Calendário</h1>${monthBar()}<div class="card cal">${g}</div><div class="sub">💰 Dia de pagamento: ${pad(last)}/${n}</div>
+ <h2>${br(day)}</h2>${d.map(s=>sCard(s)).join('')||empty('Nenhuma sessão neste dia.')}<button class="primary full" data-a="newS" data-date="${day}">+ Nova sessão</button>`
+},
+pac(){
+ if(openId&&P(openId)){
+  const p=P(openId),s=stats(month,p.id);
+  return `<button data-a="back">‹ Pacientes</button><h1>${esc(p.name)}</h1>
+  <div class="card">${p.phone?`<div>${esc(p.phone)}</div>`:''}${p.address?`<div>${esc(p.address)}</div>`:''}<div class="sub">${money(p.value)} por sessão</div>${p.notes?`<div class="sub">${esc(p.notes)}</div>`:''}<div class="acts">${links(p)}<button data-a="editP" data-id="${p.id}">Editar</button></div></div>
+  ${monthBar()}${summary(s)}
+  ${p.days.length?`<button class="full" data-a="fill" data-id="${p.id}">Preencher ${mName(month).split(' ')[0].toLowerCase()} com os dias fixos</button>`:''}
+  <h2>Sessões</h2>${s.a.map(x=>sCard(x,true)).join('')||empty('Nenhuma sessão neste mês.')}
+  <button class="primary full" data-a="newS" data-pid="${p.id}" data-date="${day.startsWith(month)?day:month+'-01'}">+ Nova sessão</button>`
+ }
+ const l=[...db.patients].sort((a,b)=>a.name.localeCompare(b.name));
+ return `<h1>Pacientes</h1>${monthBar()}${l.map(p=>{const s=stats(month,p.id);return `<div class="card" data-a="open" data-id="${p.id}"><div class="row"><b>${esc(p.name)}</b><span class="sub">${s.r} de ${s.total} realizadas ›</span></div>${dots(s)}<div class="row sub"><span>${s.f} não realizada(s)</span><span>A receber: <b>${money(s.open)}</b></span></div></div>`}).join('')||empty('Nenhuma paciente cadastrada.')}
+ <button class="primary full" data-a="editP">+ Nova paciente</button>`
+},
+fin(){
+ const t=totals(month);
+ const hist=[];for(let i=5;i>=0;i--){const [y,n]=month.split('-');const m=iso(new Date(y,n-1-i,1)).slice(0,7);hist.push([m,totals(m).due])}
+ const max=Math.max(1,...hist.map(h=>h[1]));
+ const l=db.patients.map(p=>[p,stats(month,p.id)]).filter(x=>x[1].total||x[1].paid);
+ return `<h1>Financeiro</h1>${monthBar()}
+ <div class="card"><div class="sub">A receber em ${pad(lastDay(month))}/${month.slice(5)}</div><div class="big">${money(t.open)}</div></div>
+ <div class="card"><div class="row"><span>Atendido (cobrável)</span><b>${money(t.due)}</b></div><div class="row"><span>Já recebido</span><b class="ok">${money(t.paid)}</b></div><div class="row"><span>Previsto se as agendadas acontecerem</span><b>${money(t.forecast)}</b></div></div>
+ <h2>Por paciente</h2>${l.map(([p,s])=>{const msg=`Olá, ${p.name.split(' ')[0]}! Segue o fechamento de ${mName(month)}: ${s.a.filter(billable).length} sessão(ões) (${s.a.filter(billable).map(x=>x.date.slice(8)+'/'+x.date.slice(5,7)).join(', ')}). Total em aberto: ${money(s.open)}. Obrigada!`;
+  return `<div class="card"><div class="row"><b>${esc(p.name)}</b><b>${money(s.open)}</b></div><div class="sub">${s.r} realizadas · ${s.f} não realizadas · ${s.p} a fazer · recebido ${money(s.paid)}</div>
+  <div class="acts">${s.open?`<button class="primary" data-a="pay" data-id="${p.id}">Marcar pago</button>${p.phone?`<a class="btn" target="_blank" href="${esc(wa(p,msg))}">Cobrar</a>`:''}`:''}${s.paid?`<button data-a="unpay" data-id="${p.id}">Desfazer pagamento</button>`:''}</div></div>`}).join('')||empty('Sem sessões neste mês.')}
+ <h2>Últimos 6 meses (atendido)</h2><div class="card">${hist.map(([m,v])=>`<div class="row sub" style="margin-top:8px"><span>${mName(m)}</span><span>${money(v)}</span></div><div class="bar"><i style="width:${v/max*100}%"></i></div>`).join('')}</div>`
+},
+aj(){return `<h1>Backup</h1><div class="card">Os dados ficam só neste iPhone. Faça uma cópia toda semana e guarde no iCloud Drive.<button class="primary full" data-a="export">Fazer cópia agora</button><label>Restaurar uma cópia (substitui os dados atuais)<input type="file" id="imp" accept=".json,application/json"></label></div>`}
+};
+const dots=s=>`<div class="dots">${s.a.map(x=>`<i class="${x.status}"></i>`).join('')}</div>`;
+const summary=s=>`<div class="card"><div class="row"><span><b class="ok">${s.r}</b> realizadas</span><span><b class="no">${s.f}</b> não</span><span><b>${s.p}</b> a fazer</span></div>${dots(s)}<div class="sub">${s.total} programadas</div><div class="row"><span>A receber</span><b>${money(s.open)}</b></div><div class="row sub"><span>Recebido ${money(s.paid)}</span><span>Previsto ${money(s.forecast)}</span></div></div>`;
+
+function render(){
+ $('#app').innerHTML=views[tab]();
+ $('#nav').innerHTML=[['hoje','☀️','Hoje'],['cal','📅','Calendário'],['pac','👥','Pacientes'],['fin','💰','Financeiro'],['aj','💾','Backup']].map(([t,i,n])=>`<button class="${t===tab?'on':''}" data-a="tab" data-t="${t}"><b>${i}</b>${n}</button>`).join('');
+}
+function modal(html,onSave,onDel){
+ const d=$('#dlg');
+ d.innerHTML=`<form>${html}<button class="primary full">Salvar</button><button type="button" class="full" id="cx">Cancelar</button>${onDel?'<button type="button" class="full no" id="dl">Excluir</button>':''}</form>`;
+ d.querySelector('form').onsubmit=e=>{e.preventDefault();if(onSave(new FormData(e.target))===false)return;save();d.close();render()};
+ d.querySelector('#cx').onclick=()=>d.close();
+ if(onDel)d.querySelector('#dl').onclick=()=>{if(onDel()){save();d.close();render()}};
+ d.showModal();
+}
+const field=(l,n,v,extra='')=>`<label>${l}<input name="${n}" value="${esc(v)}" ${extra}></label>`;
+function editP(id){
+ const p=P(id)||{name:'',phone:'',address:'',value:0,days:[],time:'',notes:''};
+ modal(`<h3>${id?'Editar':'Nova'} paciente</h3>${field('Nome','name',p.name,'required')}${field('WhatsApp com DDD','phone',p.phone,'type="tel"')}${field('Endereço','address',p.address)}${field('Valor por sessão (R$)','value',p.value?(p.value/100).toFixed(2).replace('.',','):'','inputmode="decimal" required')}
+ <label>Dias fixos (opcional)</label><div class="days">${['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((n,i)=>`<label><input type="checkbox" name="days" value="${i}" ${p.days.includes(i)?'checked':''}><br>${n}</label>`).join('')}</div>
+ ${field('Horário fixo','time',p.time,'type="time"')}<label>Observações<textarea name="notes" rows="3">${esc(p.notes)}</textarea></label>`,
+ f=>{const n={id:id||uid(),name:f.get('name').trim(),phone:f.get('phone'),address:f.get('address'),value:cents(f.get('value')),days:f.getAll('days').map(Number),time:f.get('time'),notes:f.get('notes')};
+  if(!n.name)return false;
+  if(id){db.patients[db.patients.findIndex(x=>x.id===id)]=n;db.sessions.forEach(s=>{if(s.pid===id&&s.status==='a'&&s.date>=today())s.value=n.value})}
+  else{db.patients.push(n);tab='pac';openId=n.id}},
+ id&&(()=>{if(!confirm('Excluir a paciente e TODAS as sessões e pagamentos dela?'))return false;db.patients=db.patients.filter(x=>x.id!==id);db.sessions=db.sessions.filter(s=>s.pid!==id);for(const k in db.paid)if(k.endsWith('|'+id))delete db.paid[k];openId=null;return true}));
+}
+function editS(id,date,pid){
+ if(!db.patients.length){alert('Cadastre uma paciente primeiro.');return editP()}
+ const old=db.sessions.find(s=>s.id===id);
+ const s=old||{pid:pid||db.patients[0].id,date,time:P(pid||db.patients[0].id).time,status:'a',charge:false,pain:'',note:''};
+ modal(`<h3>Sessão</h3><label>Paciente<select name="pid">${db.patients.map(p=>`<option value="${p.id}" ${p.id===s.pid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+ ${field('Data','date',s.date,'type="date" required')}${field('Horário','time',s.time,'type="time"')}
+ ${field('Valor (R$)','value',old?(s.value/100).toFixed(2).replace('.',','):'','inputmode="decimal" placeholder="Valor da paciente"')}
+ <label>Situação<select name="status">${[['a','Agendada'],['r','Realizada'],['f','Não realizada']].map(([v,n])=>`<option value="${v}" ${v===s.status?'selected':''}>${n}</option>`).join('')}</select></label>
+ <label>Se não foi realizada, cobrar mesmo assim?<select name="charge"><option value="">Não</option><option value="1" ${s.charge?'selected':''}>Sim</option></select></label>
+ ${field('Dor (0 a 10)','pain',s.pain,'type="number" min="0" max="10" inputmode="numeric"')}<label>Evolução / observações<textarea name="note" rows="4">${esc(s.note)}</textarea></label>`,
+ f=>{const p=f.get('pid'),n={id:id||uid(),pid:p,date:f.get('date'),time:f.get('time'),status:f.get('status'),charge:!!f.get('charge'),value:f.get('value')?cents(f.get('value')):P(p).value,pain:f.get('pain'),note:f.get('note')};
+  if(old)Object.assign(old,n);else db.sessions.push(n)},
+ old&&(()=>{if(!confirm('Excluir esta sessão?'))return false;db.sessions=db.sessions.filter(x=>x!==old);return true}));
+}
+function fill(pid){
+ const p=P(pid),[y,n]=month.split('-');let c=0;
+ for(let i=1;i<=lastDay(month);i++){const d=month+'-'+pad(i);
+  if(p.days.includes(new Date(y,n-1,i).getDay())&&!db.sessions.some(s=>s.pid===pid&&s.date===d)){db.sessions.push({id:uid(),pid,date:d,time:p.time,status:'a',charge:false,value:p.value,pain:'',note:''});c++}}
+ save();render();alert(c?c+' sessões criadas.':'Nada a criar: os dias fixos já estão preenchidos.');
+}
+async function exportData(){
+ const file=new File([JSON.stringify(db)],`fisiocasa-${today()}.json`,{type:'application/json'});
+ if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-a]');if(!el)return;
+ const {a,id,d,t,date,pid}=el.dataset,s=db.sessions.find(x=>x.id===id);
+ if(a==='tab'){tab=t;openId=null;scrollTo(0,0)}
+ else if(a==='month'){const [y,n]=month.split('-');month=iso(new Date(y,n-1+Number(d),1)).slice(0,7)}
+ else if(a==='day')day=d;
+ else if(a==='open'){openId=id;scrollTo(0,0)}
+ else if(a==='back')openId=null;
+ else if(a==='done'){s.status='r';save()}
+ else if(a==='miss'){s.status='f';s.charge=confirm('Cobrar esta sessão mesmo assim?\nOK = cobrar · Cancelar = não cobrar');save()}
+ else if(a==='pay'){const x=stats(month,id);if(!confirm(`Confirmar recebimento de ${money(x.open)}?`))return;db.paid[month+'|'+id]=x.due;save()}
+ else if(a==='unpay'){if(!confirm('Desfazer o pagamento deste mês?'))return;delete db.paid[month+'|'+id];save()}
+ else if(a==='editP')return editP(id);
+ else if(a==='editS')return editS(id);
+ else if(a==='newS')return editS(null,date,pid);
+ else if(a==='fill')return fill(id);
+ else if(a==='export')return exportData();
+ render();
+});
+document.addEventListener('change',async e=>{
+ if(e.target.id!=='imp')return;
+ try{const n=JSON.parse(await e.target.files[0].text());
+  if(!Array.isArray(n.patients)||!Array.isArray(n.sessions)||typeof n.paid!=='object')throw 0;
+  if(!confirm('Substituir todos os dados atuais por esta cópia?'))return;db=n;save();render();alert('Cópia restaurada.')}
+ catch(x){alert('Arquivo de cópia inválido.')}
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#dlg').open)render()});
+navigator.storage?.persist?.();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+render();
+</script>
+</body>
+</html>
